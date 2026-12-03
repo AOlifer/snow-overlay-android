@@ -90,7 +90,7 @@ public final class DiagnosticRepository {
                     + "\nПосещено узлов: " + visitedNodes + "; обход ограничен: " + treeLimited
                     + "\nКандидаты иконок: " + iconCount + "; виджетов: " + widgetCount
                     + "\nРевизия: " + revision
-                    + "\nСтруктурные ID HOME (без текстов):\n" + String.join("\n", structuralIds)
+                    + "\nСтруктурные узлы HOME (до 48 записей, без текстов):\n" + String.join("\n", structuralIds)
                     + "\nРаспознавание сцены и опор — гипотеза P0, совместимость не подтверждена.";
         }
     }

@@ -537,12 +537,6 @@ public final class P0AccessibilityService extends AccessibilityService {
             }
             visited++;
             String id = node.getViewIdResourceName();
-            if (id != null && id.startsWith(launcherPackage + ":id/") && ids.size() < 64) {
-                String safe = LauncherHeuristics.leafId(id);
-                if (safe.length() <= 96 && safe.matches("[a-z0-9_]+")) {
-                    ids.add(safe);
-                }
-            }
             workspace |= LauncherHeuristics.isWorkspace(id);
             dock |= LauncherHeuristics.isDock(id);
             Rect bounds = new Rect();
@@ -552,6 +546,12 @@ public final class P0AccessibilityService extends AccessibilityService {
                     bounds.right, bounds.bottom), node.isClickable(), node.isLongClickable(),
                     node.isEditable(), node.isFocused(), workspace, dock, candidateAncestor);
             nodes.add(record);
+            if (id != null && id.startsWith(launcherPackage + ":id/") && ids.size() < 48) {
+                String safe = LauncherHeuristics.leafId(id);
+                if (safe.length() <= 96 && safe.matches("[a-z0-9_]+")) {
+                    ids.add(LauncherHeuristics.describeNode(record, density));
+                }
+            }
             boolean widget = LauncherHeuristics.isWidget(record);
             if (widget) {
                 return; // Container geometry suffices; never traverse widget provider content.

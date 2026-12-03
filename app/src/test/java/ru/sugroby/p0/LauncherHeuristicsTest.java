@@ -87,4 +87,76 @@ public class LauncherHeuristicsTest {
         assertEquals(first, same);
         assertNotEquals(first, moved);
     }
+
+    // IDs come from the user's P0-3 report. Bounds/classes/actions are synthetic test inputs.
+    private static LauncherHeuristics.Node samsungWorkspace(String id) {
+        return new LauncherHeuristics.Node("com.sec.android.app.launcher:id/" + id,
+                "android.view.ViewGroup", SCREEN, false, false, false, false,
+                LauncherHeuristics.isWorkspace(id), false, false);
+    }
+
+    @Test public void samsungWorkspaceIdsMakeChildIconsCandidates() {
+        for (String id : Arrays.asList("workspace_pot_view", "workspace_fast_recycler_view")) {
+            LauncherHeuristics.Node parent = samsungWorkspace(id);
+            LauncherHeuristics.Node child = new LauncherHeuristics.Node("icon", "android.widget.ImageView",
+                    new Geometry.Bounds(100, 200, 180, 280), true, false, false, false,
+                    parent.inWorkspace, false, false);
+            LauncherHeuristics.Result result = analyze(Arrays.asList(parent, child), false);
+            assertEquals(DiagnosticRepository.Scene.HOME_CANDIDATE, result.scene);
+            assertEquals(1, result.candidates.size());
+        }
+    }
+
+    @Test public void samsungDockIconsAreCountedWithWorkspace() {
+        for (String id : Arrays.asList("hotseat_container", "hotseat_cell_layout")) {
+            LauncherHeuristics.Node child = new LauncherHeuristics.Node("icon_container", "android.view.ViewGroup",
+                    new Geometry.Bounds(100, 2100, 180, 2220), false, true, false, false,
+                    false, LauncherHeuristics.isDock(id), false);
+            LauncherHeuristics.Result result = analyze(Arrays.asList(
+                    samsungWorkspace("workspace_pot_view"), child), false);
+            assertEquals(DiagnosticRepository.Scene.HOME_CANDIDATE, result.scene);
+            assertEquals(1, result.candidates.size());
+        }
+    }
+
+    @Test public void samsungHomeOrCellLayoutAloneDoesNotConfirmHome() {
+        for (String id : Arrays.asList("home_screen", "wscelllayout", "wscelllayoutcontainer")) {
+            LauncherHeuristics.Node parent = samsungWorkspace(id);
+            assertFalse(parent.inWorkspace);
+            assertEquals(DiagnosticRepository.Scene.UNKNOWN,
+                    analyze(Arrays.asList(parent, icon(100, false)), false).scene);
+        }
+    }
+
+    @Test public void samsungClosedFolderIsCandidateAndNotAnOpenFolderScene() {
+        for (String id : Arrays.asList("folder_icon_container", "folder_icon_view")) {
+            LauncherHeuristics.Node folder = new LauncherHeuristics.Node(id, "android.view.ViewGroup",
+                    new Geometry.Bounds(100, 200, 180, 320), true, false, false, false,
+                    LauncherHeuristics.isWorkspace("workspace_pot_view"), false, false);
+            LauncherHeuristics.Result result = analyze(Arrays.asList(samsungWorkspace("workspace_pot_view"), folder), false);
+            assertEquals(DiagnosticRepository.Scene.HOME_CANDIDATE, result.scene);
+            assertEquals(1, result.candidates.size());
+        }
+    }
+
+    @Test public void samsungWorkspaceDoesNotOverrideBlockingSceneMarkers() {
+        for (String id : Arrays.asList("folder_content", "search_results", "apps_container", "edit_mode")) {
+            LauncherHeuristics.Node marker = new LauncherHeuristics.Node(id, "android.view.ViewGroup",
+                    SCREEN, false, false, false, false, false, false, false);
+            assertNotEquals(DiagnosticRepository.Scene.HOME_CANDIDATE,
+                    analyze(Arrays.asList(samsungWorkspace("workspace_pot_view"), marker), false).scene);
+        }
+    }
+
+    @Test public void samsungIdsDoNotBypassIconActionOrAncestorGuards() {
+        for (String id : Arrays.asList("icon", "icon_container", "folder_icon_container", "folder_icon_view")) {
+            LauncherHeuristics.Node passive = new LauncherHeuristics.Node(id, "android.widget.ImageView",
+                    new Geometry.Bounds(100, 200, 180, 280), false, false, false, false,
+                    true, false, false);
+            assertFalse(LauncherHeuristics.isIcon(passive, 1f));
+            LauncherHeuristics.Node nested = new LauncherHeuristics.Node(id, "android.widget.ImageView",
+                    passive.bounds, true, true, false, false, true, false, true);
+            assertFalse(LauncherHeuristics.isIcon(nested, 1f));
+        }
+    }
 }

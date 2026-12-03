@@ -67,13 +67,15 @@ public final class LauncherHeuristics {
         String s = leafId(id);
         return s.equals("workspace") || s.equals("home_workspace")
                 || s.equals("workspace_content") || s.equals("home_screen_workspace")
-                || s.equals("workspace_pager");
+                || s.equals("workspace_pager") || s.equals("workspace_pot_view")
+                || s.equals("workspace_fast_recycler_view");
     }
 
     public static boolean isDock(String id) {
         String s = leafId(id);
         return s.equals("hotseat") || s.equals("hotseat_layout") || s.equals("dock")
-                || s.equals("home_dock") || s.equals("dock_layout");
+                || s.equals("home_dock") || s.equals("dock_layout")
+                || s.equals("hotseat_container") || s.equals("hotseat_cell_layout");
     }
 
     public static boolean isWidget(Node n) {
@@ -95,7 +97,8 @@ public final class LauncherHeuristics {
                 || cls.endsWith("iconview") || cls.endsWith("shortcutview");
         boolean iconId = n.id.equals("icon") || n.id.equals("app_icon")
                 || n.id.equals("icon_container") || n.id.equals("folder_icon")
-                || n.id.equals("icon_label");
+                || n.id.equals("icon_label") || n.id.equals("folder_icon_container")
+                || n.id.equals("folder_icon_view");
         return !isWidget(n) && (iconClass || (iconId && (n.clickable || n.longClickable)));
     }
 
@@ -155,6 +158,20 @@ public final class LauncherHeuristics {
         return new Result(DiagnosticRepository.Scene.HOME_CANDIDATE,
                 "Найден workspace; распознавание сцены и геометрии пока является гипотезой P0",
                 candidates, signature);
+    }
+
+    /** Bounded, structure-only sample for an explicitly copied P0 report. */
+    public static String describeNode(Node node, float density) {
+        String type = node.className;
+        if (type.length() > 96 || !type.matches("[A-Za-z0-9_.$]+")) type = "unknown";
+        return node.id + " | class=" + type
+                + " | bounds=" + node.bounds.left + "," + node.bounds.top + ","
+                + node.bounds.right + "," + node.bounds.bottom
+                + " | click=" + node.clickable + "; long=" + node.longClickable
+                + "; edit=" + node.editable + "; focus=" + node.focused
+                + "; workspace=" + node.inWorkspace + "; dock=" + node.inDock
+                + "; nested=" + node.candidateAncestor
+                + "; icon=" + isIcon(node, density) + "; widget=" + isWidget(node);
     }
 
     private static DiagnosticRepository.Scene exclusion(Node node) {
