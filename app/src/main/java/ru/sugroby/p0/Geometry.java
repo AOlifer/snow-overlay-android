@@ -30,12 +30,20 @@ public final class Geometry {
     public static final class Support {
         public final Bounds bounds;
         public final boolean widget;
+        public final boolean dock, lineVisible;
         public final float left, right, y;
         public final int index;
 
         public Support(Bounds bounds, boolean widget, float left, float right, float y, int index) {
+            this(bounds, widget, false, true, left, right, y, index);
+        }
+
+        public Support(Bounds bounds, boolean widget, boolean dock, boolean lineVisible,
+                float left, float right, float y, int index) {
             this.bounds = bounds;
             this.widget = widget;
+            this.dock = dock;
+            this.lineVisible = lineVisible;
             this.left = left;
             this.right = right;
             this.y = y;
@@ -45,6 +53,11 @@ public final class Geometry {
 
     /** Returns null for invalid, offscreen, or collapsed candidate supports. */
     public static Support support(Bounds node, Bounds screen, boolean widget,
+            float iconSizePx, float insetPx, float offsetPx, int index) {
+        return support(node, screen, widget, false, iconSizePx, insetPx, offsetPx, index);
+    }
+
+    public static Support support(Bounds node, Bounds screen, boolean widget, boolean dock,
             float iconSizePx, float insetPx, float offsetPx, int index) {
         if (node == null || screen == null || !screen.contains(node)
                 || !Float.isFinite(iconSizePx) || !Float.isFinite(insetPx)
@@ -59,6 +72,24 @@ public final class Geometry {
         if (right - left < 2f) {
             return null;
         }
-        return new Support(node, widget, left, right, y, index);
+        return new Support(node, widget, dock, true, left, right, y, index);
+    }
+
+    /** A widget's asymmetric insets and top are independent of icon or dock calibration. */
+    public static Support widgetSupport(Bounds node, Bounds screen, Calibration.Widget values,
+            float density, int index) {
+        if (node == null || screen == null || values == null || !values.enabled
+                || !screen.contains(node) || !Float.isFinite(density) || density <= 0) {
+            return null;
+        }
+        float left = Math.min(node.right, node.left + values.leftInsetDp * density);
+        float right = Math.max(node.left, node.right - values.rightInsetDp * density);
+        float y = Math.max(node.top, Math.min(node.bottom - 1f,
+                node.top + values.topOffsetDp * density));
+        if (!Float.isFinite(left) || !Float.isFinite(right) || !Float.isFinite(y)
+                || right - left < 2f) {
+            return null;
+        }
+        return new Support(node, true, false, true, left, right, y, index);
     }
 }

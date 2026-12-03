@@ -26,6 +26,8 @@ public final class DiagnosticRepository {
         public final long observedAtMillis, stateAtMillis, revision;
         public final List<String> structuralIds;
         public final List<Geometry.Support> supports;
+        public final List<WidgetCalibrationBindings.Target> widgets;
+        public final float density;
 
         public Snapshot(boolean connected, boolean visible, Scene scene, String reason,
                 String home, String version, int visited, int icons, int widgets, boolean limited,
@@ -34,13 +36,25 @@ public final class DiagnosticRepository {
             this(connected, visible, scene, reason, home, version, visited, icons, widgets,
                     limited, observedAt, stateAt, revision, ids, supports,
                     observedAt > 0 ? scene : Scene.UNKNOWN,
-                    observedAt > 0 ? reason : "HOME ещё не исследован");
+                    observedAt > 0 ? reason : "HOME ещё не исследован", Collections.emptyList(), 1f);
+        }
+
+        public Snapshot(boolean connected, boolean visible, Scene scene, String reason,
+                String home, String version, int visited, int icons, int widgetCount, boolean limited,
+                long observedAt, long stateAt, long revision, List<String> ids,
+                List<Geometry.Support> supports, List<WidgetCalibrationBindings.Target> targets,
+                float density) {
+            this(connected, visible, scene, reason, home, version, visited, icons, widgetCount,
+                    limited, observedAt, stateAt, revision, ids, supports,
+                    observedAt > 0 ? scene : Scene.UNKNOWN,
+                    observedAt > 0 ? reason : "HOME ещё не исследован", targets, density);
         }
 
         private Snapshot(boolean connected, boolean visible, Scene scene, String reason,
                 String home, String version, int visited, int icons, int widgets, boolean limited,
                 long observedAt, long stateAt, long revision, List<String> ids,
-                List<Geometry.Support> supports, Scene homeScene, String homeReason) {
+                List<Geometry.Support> supports, Scene homeScene, String homeReason,
+                List<WidgetCalibrationBindings.Target> targets, float density) {
             this.serviceConnected = connected;
             this.overlayVisible = visible;
             this.scene = scene;
@@ -58,6 +72,8 @@ public final class DiagnosticRepository {
             this.revision = revision;
             this.structuralIds = Collections.unmodifiableList(new ArrayList<>(ids));
             this.supports = Collections.unmodifiableList(new ArrayList<>(supports));
+            this.widgets = Collections.unmodifiableList(new ArrayList<>(targets));
+            this.density = density;
         }
 
         public Snapshot withState(boolean connected, boolean visible, Scene nextScene,
@@ -70,14 +86,15 @@ public final class DiagnosticRepository {
                     sameSource ? structuralIds : Collections.emptyList(),
                     sameSource ? supports : Collections.emptyList(),
                     sameSource ? lastHomeScene : Scene.UNKNOWN,
-                    sameSource ? lastHomeReason : "HOME изменился; предыдущее наблюдение сброшено");
+                    sameSource ? lastHomeReason : "HOME изменился; предыдущее наблюдение сброшено",
+                    sameSource ? widgets : Collections.emptyList(), sameSource ? density : 1f);
         }
 
         Snapshot withHomeResult(Scene homeScene, String homeReason) {
             return new Snapshot(serviceConnected, overlayVisible, scene, reason,
                     launcherPackage, launcherVersion, visitedNodes, iconCount, widgetCount,
                     treeLimited, observedAtMillis, stateAtMillis, revision, structuralIds,
-                    supports, homeScene, homeReason);
+                    supports, homeScene, homeReason, widgets, density);
         }
 
         public String toReport() {

@@ -11,6 +11,7 @@ public final class LauncherHeuristics {
 
     public static final class Node {
         public final String id, className;
+        public final String identityHash;
         public final Geometry.Bounds bounds;
         public final boolean clickable, longClickable, editable, focused;
         public final boolean inWorkspace, inDock, candidateAncestor;
@@ -18,8 +19,16 @@ public final class LauncherHeuristics {
         public Node(String id, String className, Geometry.Bounds bounds, boolean clickable,
                 boolean longClickable, boolean editable, boolean focused, boolean inWorkspace,
                 boolean inDock, boolean candidateAncestor) {
+            this(id, className, bounds, clickable, longClickable, editable, focused,
+                    inWorkspace, inDock, candidateAncestor, "");
+        }
+
+        public Node(String id, String className, Geometry.Bounds bounds, boolean clickable,
+                boolean longClickable, boolean editable, boolean focused, boolean inWorkspace,
+                boolean inDock, boolean candidateAncestor, String identityHash) {
             this.id = leafId(id);
             this.className = className == null ? "" : className;
+            this.identityHash = normalizedIdentity(identityHash);
             this.bounds = bounds;
             this.clickable = clickable;
             this.longClickable = longClickable;
@@ -34,10 +43,26 @@ public final class LauncherHeuristics {
     public static final class Candidate {
         public final Geometry.Bounds bounds;
         public final boolean widget;
+        public final boolean dock;
+        public final String identityHash, structuralId, className;
         Candidate(Geometry.Bounds bounds, boolean widget) {
+            this(bounds, widget, false, "", "", "");
+        }
+
+        public Candidate(Geometry.Bounds bounds, boolean widget, boolean dock,
+                String identityHash, String structuralId, String className) {
             this.bounds = bounds;
             this.widget = widget;
+            this.dock = dock;
+            this.identityHash = normalizedIdentity(identityHash);
+            this.structuralId = structuralId == null ? "" : structuralId;
+            this.className = className == null ? "" : className;
         }
+    }
+
+    private static String normalizedIdentity(String value) {
+        return value != null && value.matches("[a-fA-F0-9]{64}")
+                ? value.toLowerCase(Locale.ROOT) : "";
     }
 
     public static final class Result {
@@ -129,7 +154,8 @@ public final class LauncherHeuristics {
                 }
             }
             if (!duplicate && candidates.size() < 120) {
-                candidates.add(new Candidate(node.bounds, widget));
+                candidates.add(new Candidate(node.bounds, widget, node.inDock,
+                        node.identityHash, node.id, node.className));
             } else if (candidates.size() >= 120) {
                 limited = true;
             }
@@ -141,6 +167,9 @@ public final class LauncherHeuristics {
             signature = signature * 31 + item.bounds.right;
             signature = signature * 31 + item.bounds.bottom;
             signature = signature * 31 + (item.widget ? 1 : 0);
+            signature = signature * 31 + (item.dock ? 1 : 0);
+            // Scene stability uses geometry. Unproven producer IDs belong to the separate
+            // calibration lease fingerprint and must not hide an otherwise stable scene.
         }
         if (limited) {
             return new Result(DiagnosticRepository.Scene.UNKNOWN,

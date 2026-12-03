@@ -159,4 +159,21 @@ public class LauncherHeuristicsTest {
             assertFalse(LauncherHeuristics.isIcon(nested, 1f));
         }
     }
+
+    @Test public void changingUnprovenWidgetIdDoesNotChangeTheGeometryStabilitySignature() {
+        LauncherHeuristics.Node first = new LauncherHeuristics.Node("widget_host",
+                "android.appwidget.AppWidgetHostView", new Geometry.Bounds(100, 300, 600, 700),
+                false, false, false, false, true, false, false,
+                WidgetCalibrationBindings.hashIdentity("first"));
+        LauncherHeuristics.Node second = new LauncherHeuristics.Node("widget_host",
+                first.className, first.bounds, false, false, false, false, true, false, false,
+                WidgetCalibrationBindings.hashIdentity("second"));
+        assertEquals(analyze(Arrays.asList(workspace(), first), false).signature,
+                analyze(Arrays.asList(workspace(), second), false).signature);
+        WidgetCalibrationBindings bindings = new WidgetCalibrationBindings();
+        WidgetCalibrationBindings.Target old = bindings.reconcile("test.home/v1",
+                analyze(Arrays.asList(workspace(), first), false).candidates).get(0);
+        bindings.reconcile("test.home/v1", analyze(Arrays.asList(workspace(), second), false).candidates);
+        assertFalse(old.isActive());
+    }
 }

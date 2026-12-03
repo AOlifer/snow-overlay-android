@@ -58,10 +58,12 @@ final class DiagnosticOverlayView extends View {
             canvas.drawRect(b.left, b.top, b.right, b.bottom, paint);
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(support.widget ? 0xFFFF80AB : 0xFF69F0AE);
-            canvas.drawLine(support.left, support.y, support.right, support.y, paint);
-            canvas.drawCircle(support.left, support.y, 2 * density, paint);
-            canvas.drawCircle(support.right, support.y, 2 * density, paint);
-            canvas.drawText(Integer.toString(support.index), b.left + 2 * density,
+            if (support.lineVisible) {
+                canvas.drawLine(support.left, support.y, support.right, support.y, paint);
+                canvas.drawCircle(support.left, support.y, 2 * density, paint);
+                canvas.drawCircle(support.right, support.y, 2 * density, paint);
+            }
+            canvas.drawText(support.index + (support.lineVisible ? "" : " · без линии"), b.left + 2 * density,
                     Math.min(b.bottom - 2 * density, b.top + 13 * density), paint);
         }
         paint.setStyle(Paint.Style.FILL);
@@ -70,7 +72,9 @@ final class DiagnosticOverlayView extends View {
                 6 * density, 6 * density, paint);
         paint.setColor(Color.WHITE);
         paint.setTextSize(12 * density);
-        canvas.drawText("P0 · гипотеза HOME · опоры: " + supports.size(), 14 * density,
+        int lines = 0;
+        for (Geometry.Support support : supports) if (support.lineVisible) lines++;
+        canvas.drawText("P0 · гипотеза HOME · опоры: " + lines + "/" + supports.size(), 14 * density,
                 56 * density, paint);
         canvas.restore();
     }

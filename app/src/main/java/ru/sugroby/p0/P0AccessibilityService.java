@@ -55,18 +55,81 @@ public final class P0AccessibilityService extends AccessibilityService {
     private boolean connected;
     private boolean receiverRegistered;
     private Runnable pending;
+    private final WidgetCalibrationBindings widgetBindings = new WidgetCalibrationBindings();
+    private boolean calibrationUiExpected;
+    private Runnable pendingWidgetEditor;
+
+    /** One-shot navigation requested explicitly in the calibration Activity. */
+    public static boolean requestWidgetEditor() {
+        P0AccessibilityService service = live.get();
+        if (service == null || !service.connected || !P0Preferences.read(service).enabled) return false;
+        service.cancelWidgetEditor();
+        service.pendingWidgetEditor = () -> {
+            service.pendingWidgetEditor = null;
+            DiagnosticRepository.Snapshot snapshot = DiagnosticRepository.latest();
+            PowerManager power = (PowerManager) service.getSystemService(POWER_SERVICE);
+            KeyguardManager keyguard = (KeyguardManager) service.getSystemService(KEYGUARD_SERVICE);
+            if (!service.connected || !P0Preferences.read(service).enabled
+                    || power == null || !power.isInteractive() || keyguard == null
+                    || keyguard.isKeyguardLocked() || !snapshot.overlayVisible
+                    || snapshot.scene != DiagnosticRepository.Scene.HOME_CANDIDATE) return;
+            AccessibilityNodeInfo root = null;
+            try {
+                root = Build.VERSION.SDK_INT >= 33
+                        ? service.getRootInActiveWindow(0) : service.getRootInActiveWindow();
+                if (root == null) return;
+                if (!service.launcherPackage.contentEquals(emptyIfNull(root.getPackageName()))) return;
+                DisplayMetrics currentDisplay = new DisplayMetrics();
+                service.windowManager.getDefaultDisplay().getRealMetrics(currentDisplay);
+                Geometry.Bounds currentScreen = new Geometry.Bounds(0, 0,
+                        currentDisplay.widthPixels, currentDisplay.heightPixels);
+                if (currentScreen.width() >= currentScreen.height() || service.magnified()
+                        || service.checkWindows(root.getWindowId(), currentScreen) != null) return;
+                Intent editor = new Intent(service, MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra(MainActivity.EXTRA_REFRESH_WIDGET_TARGETS, true);
+                service.startActivity(editor);
+            } catch (RuntimeException unavailable) {
+                service.calibrationUiExpected = false;
+                service.clearOverlay();
+                service.widgetBindings.invalidate();
+                service.publishState(DiagnosticRepository.Scene.UNKNOWN,
+                        "Android не открыл редактор страницы; вернитесь в приложение вручную", false);
+            } finally {
+                if (root != null) root.recycle();
+            }
+        };
+        service.handler.postDelayed(service.pendingWidgetEditor, 8000);
+        return true;
+    }
+
+    public static void cancelWidgetEditorRequest() {
+        P0AccessibilityService service = live.get();
+        if (service != null) service.cancelWidgetEditor();
+    }
+
+    private void cancelWidgetEditor() {
+        if (pendingWidgetEditor != null) {
+            handler.removeCallbacks(pendingWidgetEditor);
+            pendingWidgetEditor = null;
+        }
+    }
 
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
+            widgetBindings.invalidate();
             invalidateScene(DiagnosticRepository.Scene.TRANSITION,
                     "Изменилось состояние экрана или блокировки", SETTLE_MS);
         }
     };
 
     private final MagnificationController.OnMagnificationChangedListener magnificationListener =
-            (controller, region, scale, centerX, centerY) -> invalidateScene(
-                    DiagnosticRepository.Scene.UNSUPPORTED_DISPLAY,
-                    "Изменилось системное увеличение экрана", SETTLE_MS);
+            (controller, region, scale, centerX, centerY) -> {
+                widgetBindings.invalidate();
+                invalidateScene(DiagnosticRepository.Scene.UNSUPPORTED_DISPLAY,
+                        "Изменилось системное увеличение экрана", SETTLE_MS);
+            };
 
     /** Called by local settings UI; there is no remote or exported control receiver. */
     public static void refreshSettings() {
@@ -108,6 +171,31 @@ public final class P0AccessibilityService extends AccessibilityService {
         }
         // Only event type and package metadata are inspected. Never call event.getSource/getText.
         int type = event.getEventType();
+        String eventPackage = emptyIfNull(event.getPackageName());
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (getPackageName().equals(eventPackage)
+                    && MainActivity.class.getName().contentEquals(emptyIfNull(event.getClassName()))) {
+                calibrationUiExpected = true;
+            } else if (!launcherPackage.equals(eventPackage) && !getPackageName().equals(eventPackage)) {
+                if (!(calibrationUiExpected && inputMethodWindow(event.getWindowId()))) {
+                    // Expire immediately: a short visit to another app may finish before probe().
+                    calibrationUiExpected = false;
+                    widgetBindings.invalidate();
+                }
+            }
+        }
+        if (launcherPackage.equals(eventPackage)) {
+            if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                widgetBindings.invalidate();
+            } else if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    && DiagnosticRepository.latest().scene == DiagnosticRepository.Scene.HOME_CANDIDATE) {
+                int changes = event.getContentChangeTypes();
+                if (changes == AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
+                        || (changes & AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) != 0) {
+                    widgetBindings.invalidate();
+                }
+            }
+        }
         boolean global = type == AccessibilityEvent.TYPE_WINDOWS_CHANGED
                 || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
         if (global || launcherPackage.contentEquals(emptyIfNull(event.getPackageName()))) {
@@ -117,6 +205,7 @@ public final class P0AccessibilityService extends AccessibilityService {
     }
 
     @Override public void onInterrupt() {
+        widgetBindings.invalidate();
         revision++;
         cancelPending();
         clearOverlay();
@@ -126,12 +215,15 @@ public final class P0AccessibilityService extends AccessibilityService {
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
+        widgetBindings.invalidate();
         removeOverlay();
         invalidateScene(DiagnosticRepository.Scene.UNSUPPORTED_DISPLAY,
                 "Изменились ориентация или масштаб; геометрия сброшена", SETTLE_MS);
     }
 
     @Override public void onDestroy() {
+        cancelWidgetEditor();
+        widgetBindings.invalidate();
         connected = false;
         revision++;
         cancelPending();
@@ -190,6 +282,7 @@ public final class P0AccessibilityService extends AccessibilityService {
         } catch (RuntimeException error) {
             // Deliberately do not log exception details: vendor errors may embed tree content.
             clearOverlay();
+            widgetBindings.invalidate();
             publishState(DiagnosticRepository.Scene.UNKNOWN,
                     "Не удалось прочитать доступную структуру. Ожидается новое событие", false);
         }
@@ -199,6 +292,7 @@ public final class P0AccessibilityService extends AccessibilityService {
     private void probeChecked(long expected, Long signature, int attempts) {
         P0Preferences.Settings settings = P0Preferences.read(this);
         if (!settings.consentAccepted || !settings.enabled) {
+            widgetBindings.invalidate();
             removeOverlay();
             publishState(DiagnosticRepository.Scene.DISABLED,
                     "Диагностика выключена или объяснение доступа не принято", false);
@@ -206,12 +300,14 @@ public final class P0AccessibilityService extends AccessibilityService {
         }
         PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
         if (power == null || !power.isInteractive()) {
+            widgetBindings.invalidate();
             clearOverlay();
             publishState(DiagnosticRepository.Scene.SCREEN_OFF, "Экран выключен", false);
             return;
         }
         KeyguardManager keyguard = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
         if (keyguard == null || keyguard.isKeyguardLocked()) {
+            widgetBindings.invalidate();
             clearOverlay();
             publishState(DiagnosticRepository.Scene.LOCKED, "Экран заблокирован", false);
             return;
@@ -221,12 +317,14 @@ public final class P0AccessibilityService extends AccessibilityService {
         Geometry.Bounds screen = new Geometry.Bounds(0, 0, display.widthPixels, display.heightPixels);
         if (getResources().getConfiguration().orientation != Configuration.ORIENTATION_PORTRAIT
                 || screen.width() >= screen.height() || magnified()) {
+            widgetBindings.invalidate();
             clearOverlay();
             publishState(DiagnosticRepository.Scene.UNSUPPORTED_DISPLAY,
                     "P0 требует портретный основной экран без системного увеличения", false);
             return;
         }
         if (!resolveHome()) {
+            widgetBindings.invalidate();
             clearOverlay();
             publishState(DiagnosticRepository.Scene.UNKNOWN,
                     "Не удалось определить выбранный домашний экран Android", false);
@@ -235,6 +333,7 @@ public final class P0AccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo root = Build.VERSION.SDK_INT >= 33
                 ? getRootInActiveWindow(0) : getRootInActiveWindow();
         if (root == null) {
+            widgetBindings.invalidate();
             clearOverlay();
             publishState(DiagnosticRepository.Scene.UNKNOWN,
                     "Активное окно не предоставило доступный корневой узел", false);
@@ -242,7 +341,11 @@ public final class P0AccessibilityService extends AccessibilityService {
         }
         try {
             // A foreign root is used only for its package metadata, never traversed.
-            if (!launcherPackage.contentEquals(emptyIfNull(root.getPackageName()))) {
+            String rootPackage = emptyIfNull(root.getPackageName());
+            if (!launcherPackage.equals(rootPackage)) {
+                calibrationUiExpected = getPackageName().equals(rootPackage)
+                        || (calibrationUiExpected && inputMethodWindow(root.getWindowId()));
+                if (!calibrationUiExpected) widgetBindings.invalidate();
                 clearOverlay();
                 publishState(DiagnosticRepository.Scene.OTHER_WINDOW,
                         "Активно другое приложение; его дерево не анализируется", false);
@@ -251,44 +354,70 @@ public final class P0AccessibilityService extends AccessibilityService {
             // Attach only a blank, non-touchable canvas; this also provides real system insets
             // on older Android versions. Unknown scenes never receive drawable primitives.
             if (!ensureOverlay()) {
+                widgetBindings.invalidate();
                 publishHomeState(DiagnosticRepository.Scene.UNKNOWN,
                         "Система не разрешила диагностическое окно");
                 return;
             }
             String windowBlock = checkWindows(root.getWindowId(), screen);
             if (windowBlock != null) {
+                if (!calibrationUiExpected) widgetBindings.invalidate();
                 clearOverlay();
                 publishHomeState(DiagnosticRepository.Scene.OTHER_WINDOW, windowBlock);
                 return;
             }
+            calibrationUiExpected = false;
             Traversal traversal = new Traversal(display.density);
             traversal.visit(root, 0, false, false, false);
             LauncherHeuristics.Result result = LauncherHeuristics.analyze(traversal.nodes,
                     screen, display.density, traversal.limited);
+            boolean candidateHome = result.scene == DiagnosticRepository.Scene.HOME_CANDIDATE;
+            Long previousSignature = homeChanged ? null : signature;
+            boolean stable = candidateHome && previousSignature != null
+                    && previousSignature == result.signature;
+            if (!candidateHome) widgetBindings.invalidate();
+            String calibrationContext = launcherIdentity + "/" + screen.width() + "x" + screen.height()
+                    + "/density=" + Float.floatToIntBits(display.density);
+            List<WidgetCalibrationBindings.Target> widgetTargets = stable
+                    ? widgetBindings.reconcile(calibrationContext, result.candidates, false)
+                    : Collections.emptyList();
             List<Geometry.Support> supports = new ArrayList<>();
             int icons = 0;
             int widgets = 0;
+            int objectIndex = 0;
+            Calibration.Icon ordinary = new Calibration.Icon(settings.iconSizeDp,
+                    settings.horizontalInsetDp, settings.verticalOffsetDp);
             for (LauncherHeuristics.Candidate candidate : result.candidates) {
+                objectIndex++;
                 if (candidate.widget) {
                     widgets++;
                 } else {
                     icons++;
                 }
-                Geometry.Support support = Geometry.support(candidate.bounds, screen, candidate.widget,
-                        settings.iconSizeDp * display.density,
-                        settings.horizontalInsetDp * display.density,
-                        settings.verticalOffsetDp * display.density, supports.size() + 1);
-                if (support != null) {
-                    supports.add(support);
+                Geometry.Support support;
+                if (candidate.widget) {
+                    WidgetCalibrationBindings.Target target = null;
+                    for (WidgetCalibrationBindings.Target item : widgetTargets) {
+                        if (item.index == objectIndex) { target = item; break; }
+                    }
+                    Calibration.Widget values = target == null ? Calibration.defaultWidget()
+                            : P0Preferences.readWidget(this, target);
+                    support = Geometry.widgetSupport(candidate.bounds, screen, values,
+                            display.density, objectIndex);
+                } else {
+                    Calibration.Icon values = candidate.dock ? settings.dock : ordinary;
+                    support = Geometry.support(candidate.bounds, screen, false, candidate.dock,
+                            values.sizeDp * display.density, values.insetDp * display.density,
+                            values.offsetDp * display.density, objectIndex);
                 }
+                if (support == null) support = new Geometry.Support(candidate.bounds,
+                        candidate.widget, candidate.dock, false, candidate.bounds.left,
+                        candidate.bounds.right, candidate.bounds.top, objectIndex);
+                supports.add(support);
             }
             if (revision != expected) {
                 return;
             }
-            boolean candidateHome = result.scene == DiagnosticRepository.Scene.HOME_CANDIDATE;
-            Long previousSignature = homeChanged ? null : signature;
-            boolean stable = candidateHome && previousSignature != null
-                    && previousSignature == result.signature;
             boolean visible = stable && showOverlay(supports);
             DiagnosticRepository.Scene scene = candidateHome && !stable
                     ? DiagnosticRepository.Scene.TRANSITION : result.scene;
@@ -302,7 +431,8 @@ public final class P0AccessibilityService extends AccessibilityService {
             DiagnosticRepository.publish(new DiagnosticRepository.Snapshot(connected, visible,
                     scene, reason, launcherPackage, launcherVersion, traversal.visited,
                     icons, widgets, traversal.limited, System.currentTimeMillis(),
-                    System.currentTimeMillis(), revision, new ArrayList<>(traversal.ids), supports));
+                    System.currentTimeMillis(), revision, new ArrayList<>(traversal.ids), supports,
+                    widgetTargets, display.density));
             if (candidateHome && !stable && attempts < 3) {
                 int nextAttempt = homeChanged ? 1 : attempts + 1;
                 pending = () -> probe(expected, result.signature, nextAttempt);
@@ -349,6 +479,7 @@ public final class P0AccessibilityService extends AccessibilityService {
         launcherPackage = resolved;
         launcherVersion = version;
         if (homeChanged) {
+            widgetBindings.invalidate();
             launcherIdentity = identity;
             clearOverlay();
             DiagnosticRepository.publish(new DiagnosticRepository.Snapshot(connected, false,
@@ -357,6 +488,26 @@ public final class P0AccessibilityService extends AccessibilityService {
                     System.currentTimeMillis(), revision, Collections.emptyList(), Collections.emptyList()));
         }
         return true;
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean inputMethodWindow(int windowId) {
+        if (windowId < 0) return false;
+        List<AccessibilityWindowInfo> windows = null;
+        try {
+            windows = getWindows();
+            if (windows == null) return false;
+            for (AccessibilityWindowInfo window : windows) {
+                if (window.getId() == windowId) {
+                    return window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+                }
+            }
+            return false;
+        } catch (RuntimeException unavailable) {
+            return false;
+        } finally {
+            if (windows != null) for (AccessibilityWindowInfo window : windows) window.recycle();
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -545,6 +696,15 @@ public final class P0AccessibilityService extends AccessibilityService {
                     emptyIfNull(node.getClassName()), new Geometry.Bounds(bounds.left, bounds.top,
                     bounds.right, bounds.bottom), node.isClickable(), node.isLongClickable(),
                     node.isEditable(), node.isFocused(), workspace, dock, candidateAncestor);
+            boolean widget = LauncherHeuristics.isWidget(record);
+            if (widget && pkg.equals(launcherPackage) && Build.VERSION.SDK_INT >= 33) {
+                String uniqueId = node.getUniqueId();
+                String identity = uniqueId != null && uniqueId.length() <= 256
+                        ? WidgetCalibrationBindings.hashIdentity(uniqueId) : "";
+                record = new LauncherHeuristics.Node(id, record.className, record.bounds,
+                        record.clickable, record.longClickable, record.editable, record.focused,
+                        workspace, dock, candidateAncestor, identity);
+            }
             nodes.add(record);
             if (id != null && id.startsWith(launcherPackage + ":id/") && ids.size() < 48) {
                 String safe = LauncherHeuristics.leafId(id);
@@ -552,7 +712,6 @@ public final class P0AccessibilityService extends AccessibilityService {
                     ids.add(LauncherHeuristics.describeNode(record, density));
                 }
             }
-            boolean widget = LauncherHeuristics.isWidget(record);
             if (widget) {
                 return; // Container geometry suffices; never traverse widget provider content.
             }

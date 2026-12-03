@@ -57,4 +57,36 @@ public class DiagnosticRepositoryTest {
             // Contract verified.
         }
     }
+
+    @Test public void controlActivityRoundTripRetainsWidgetHandleAndHomeDensity() {
+        WidgetCalibrationBindings bindings = new WidgetCalibrationBindings();
+        List<WidgetCalibrationBindings.Target> targets = bindings.reconcile("test.home/v1/1080x2340",
+                Collections.singletonList(new LauncherHeuristics.Candidate(
+                        new Geometry.Bounds(100, 300, 600, 700), true, false,
+                        "", "widget_host", "android.appwidget.AppWidgetHostView")), false);
+        DiagnosticRepository.Snapshot home = new DiagnosticRepository.Snapshot(true, true,
+                DiagnosticRepository.Scene.HOME_CANDIDATE, "P0", "test.home", "1", 1, 0, 1,
+                false, 100, 100, 1, Collections.emptyList(), Collections.emptyList(), targets, 2.8f);
+        DiagnosticRepository.Snapshot editor = home.withState(true, false,
+                DiagnosticRepository.Scene.OTHER_WINDOW, "Редактор", "test.home", "1", 2);
+        assertSame(targets.get(0), editor.widgets.get(0));
+        assertTrue(editor.widgets.get(0).isActive());
+        assertEquals(2.8f, editor.density, 0.0001f);
+        bindings.invalidate();
+        assertFalse(editor.widgets.get(0).isActive());
+    }
+
+    @Test public void launcherChangeCannotReuseWidgetEditorFromLastHome() {
+        WidgetCalibrationBindings bindings = new WidgetCalibrationBindings();
+        List<WidgetCalibrationBindings.Target> targets = bindings.reconcile("test.home/v1",
+                Collections.singletonList(new LauncherHeuristics.Candidate(
+                        new Geometry.Bounds(100, 300, 600, 700), true)), false);
+        DiagnosticRepository.Snapshot home = new DiagnosticRepository.Snapshot(true, true,
+                DiagnosticRepository.Scene.HOME_CANDIDATE, "P0", "test.home", "1", 1, 0, 1,
+                false, 100, 100, 1, Collections.emptyList(), Collections.emptyList(), targets, 3f);
+        DiagnosticRepository.Snapshot changed = home.withState(true, false,
+                DiagnosticRepository.Scene.TRANSITION, "HOME изменился", "other.home", "1", 2);
+        assertTrue(changed.widgets.isEmpty());
+        assertEquals(1f, changed.density, 0.0001f);
+    }
 }
