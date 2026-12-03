@@ -32,6 +32,8 @@ JDK 17, SDK 36/build-tools 36.0.0, wrapper с SHA-256, доступ к Actions �
 5. Дождаться обоих jobs. Build проверяет тесты, lint, подпись и упаковку; publish
    берёт артефакт этого run, создаёт draft, загружает весь комплект и открывает
    prerelease. Проверять run SHA, вывод шагов и итоговый статус.
+   На GitHub Ubuntu runner использовать SDK manager по пути
+   `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager`: в PATH он может отсутствовать.
 6. Сверить assets `p0-N`: APK, `build-info.json`, `SHA256SUMS`,
    `signing-certificate.txt`; versionCode/runNumber, sourceSha и хеш APK.
    Публичный сертификат не содержит приватного ключа.

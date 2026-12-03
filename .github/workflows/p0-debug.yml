@@ -44,8 +44,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --licenses < <(printf 'y\n%.0s' {1..100}) >/dev/null
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          sdkmanager_path="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager_path"
+          "$sdkmanager_path" --licenses < <(printf 'y\n%.0s' {1..100}) >/dev/null
+          "$sdkmanager_path" 'platforms;android-36' 'build-tools;36.0.0'
 
       - name: Restore the dedicated P0 debug signing key
         shell: bash
