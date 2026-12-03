@@ -1,0 +1,143 @@
+name: P0 diagnostic APK
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - '*.gradle'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'scripts/**'
+      - '.github/workflows/p0-debug.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p0-debug-develop
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout the requested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Java 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --licenses < <(printf 'y\n%.0s' {1..100}) >/dev/null
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+
+      - name: Restore the dedicated P0 debug signing key
+        shell: bash
+        env:
+          P0_DEBUG_KEYSTORE_BASE64: ${{ secrets.P0_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$P0_DEBUG_KEYSTORE_BASE64" ]]; then
+            echo 'Repository secret P0_DEBUG_KEYSTORE_BASE64 is required for update-compatible P0 APKs.' >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$P0_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/p0-debug.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/p0-debug.keystore" -storepass android -alias androiddebugkey >/dev/null
+          echo "P0_DEBUG_KEYSTORE_PATH=$RUNNER_TEMP/p0-debug.keystore" >> "$GITHUB_ENV"
+
+      - name: Test distribution tooling
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Test, lint and assemble the diagnostic APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash ./gradlew --no-daemon --console=plain --stacktrace \
+            :app:testDebugUnitTest :app:lintDebug :app:assembleDebug \
+            "-Pp0VersionCode=$GITHUB_RUN_NUMBER" \
+            "-Pp0VersionName=0.1-p0.$GITHUB_RUN_NUMBER" \
+            "-Pp0SourceSha=$GITHUB_SHA"
+
+      - name: Verify the APK signature and prepare the distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs \
+            app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/signing-certificate.txt"
+          python3 scripts/package-p0.py \
+            --apk app/build/outputs/apk/debug/app-debug.apk \
+            --metadata app/build/outputs/apk/debug/output-metadata.json \
+            --signing-certificate "$RUNNER_TEMP/signing-certificate.txt" \
+            --output dist \
+            --sha "$GITHUB_SHA" \
+            --run-number "$GITHUB_RUN_NUMBER" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --run-id "$GITHUB_RUN_ID" \
+            --repository "$GITHUB_REPOSITORY"
+
+      - name: Upload the installable distribution
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: p0-distribution-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: p0-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            app/build/reports/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Remove the temporary debug signing key
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/p0-debug.keystore"
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout publication tooling at the same commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Download this run's verified distribution
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: p0-distribution-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist
+          digest-mismatch: error
+
+      - name: Publish the P0 prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish-p0-release.py --directory dist

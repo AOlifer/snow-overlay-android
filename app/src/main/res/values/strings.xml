@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Сугробы P0</string>
+    <string name="service_name">Сугробы P0 — диагностика рабочего стола</string>
+    <string name="service_description">Показывает диагностические прямоугольники и опоры на домашнем экране. Читает структуру выбранного лаунчера и минимальные признаки смены окон. Не читает тексты, не снимает экран и не управляет касаниями. Отключается в любой момент в настройках специальных возможностей.</string>
+    <string name="accessibility_description">@string/service_description</string>
+</resources>
